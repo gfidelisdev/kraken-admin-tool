@@ -96,6 +96,8 @@ kraken_data.db
 # ------------------------------------------
 *.log
 logs/
+# Next.js /logs page must be tracked
+!frontend/src/app/**/logs/
 
 # ------------------------------------------
 # Operating System & IDE / Editor Caches
