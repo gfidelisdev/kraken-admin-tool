@@ -97,7 +97,8 @@ spec:
         - name: docker-sock
           hostPath:
             path: /var/run/docker.sock
-            type: Socket
+            # No type check: kind/minikube nodes may lack the socket; docker features are then unavailable
+            type: ""
         - name: host-root
           hostPath:
             path: /
