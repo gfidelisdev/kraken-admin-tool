@@ -17,6 +17,7 @@ import {
   Users,
   Puzzle,
   Globe,
+  Clock,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/context/AuthContext";
@@ -29,6 +30,7 @@ const navigation = [
   { name: "Stacks", href: "/stacks", icon: Layers, badge: "Compose" },
   { name: "Images", href: "/images", icon: Disc, badge: "Docker" },
   { name: "Hosts", href: "/servers", icon: Server, badge: "Multi" },
+  { name: "Cronjobs", href: "/cronjobs", icon: Clock, badge: "Host" },
   { name: "Pods", href: "/pods", icon: Cpu, badge: "K8s" },
   { name: "Deployments", href: "/deployments", icon: Activity, badge: "K8s" },
   { name: "Live Logs", href: "/logs", icon: FileText, pulse: true },

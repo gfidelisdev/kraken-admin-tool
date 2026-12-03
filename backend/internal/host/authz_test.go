@@ -21,9 +21,10 @@ func setupTestRouter(t *testing.T, db *gorm.DB, jwtSecret string) (*chi.Mux, *Ha
 	r.Group(func(protected chi.Router) {
 		protected.Use(auth.AuthMiddleware(jwtSecret))
 
-		// Read-only active jobs
+		// Read-only active jobs & cronjobs
 		protected.Get("/api/hosts/packages/upgrade/active", handler.ListActiveUpgradeJobsHandler)
 		protected.Get("/api/hosts/{id}/packages/upgrade/active", handler.GetActiveUpgradeJobHandler)
+		protected.Get("/api/hosts/{id}/cronjobs", handler.ListCronjobsHandler)
 
 		// Package operations: admin and operator
 		protected.Group(func(opRouter chi.Router) {
@@ -33,6 +34,8 @@ func setupTestRouter(t *testing.T, db *gorm.DB, jwtSecret string) (*chi.Mux, *Ha
 			opRouter.Post("/api/hosts/{id}/packages/upgrade/stream", handler.UpgradePackagesStreamHandler)
 			opRouter.Get("/api/hosts/{id}/packages/upgrade/stream", handler.UpgradePackagesStreamHandler)
 			opRouter.Put("/api/hosts/{id}/package-manager", handler.UpdatePackageManagerHandler)
+			opRouter.Post("/api/hosts/{id}/cronjobs", handler.CreateCronjobHandler)
+			opRouter.Delete("/api/hosts/{id}/cronjobs", handler.DeleteCronjobHandler)
 		})
 
 		// Sudo policy & password clearing: admin only

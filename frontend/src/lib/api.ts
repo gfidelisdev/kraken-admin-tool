@@ -13,6 +13,9 @@ import {
   BuildImageRequest,
   DockerBuildMessage,
   HostPackageStatus,
+  HostCronjobsResponse,
+  CreateHostCronjobPayload,
+  DeleteHostCronjobPayload,
   PackageUpgradeLog,
   PackageUpgradeResult,
   ActiveUpgradeJob,
@@ -1313,6 +1316,36 @@ export async function describeK8sResource(
   return api.get<K8sResourceDescription>(
     `/api/k8s/${kind}s/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/describe`,
     { headers: serverHeaders(serverId) }
+  );
+}
+
+// Host Cronjobs
+export async function getHostCronjobs(serverId: number): Promise<HostCronjobsResponse> {
+  return api.get<HostCronjobsResponse>(`/api/hosts/${serverId}/cronjobs`);
+}
+
+export async function createHostCronjob(
+  serverId: number,
+  payload: CreateHostCronjobPayload
+): Promise<{ message: string; target: string; line: string }> {
+  const headers: Record<string, string> = {};
+  if (payload.sudo_password) headers["X-Sudo-Password"] = payload.sudo_password;
+  return api.post<{ message: string; target: string; line: string }>(
+    `/api/hosts/${serverId}/cronjobs`,
+    payload,
+    { headers }
+  );
+}
+
+export async function deleteHostCronjob(
+  serverId: number,
+  payload: DeleteHostCronjobPayload
+): Promise<{ message: string; target: string }> {
+  const headers: Record<string, string> = {};
+  if (payload.sudo_password) headers["X-Sudo-Password"] = payload.sudo_password;
+  return api.delete<{ message: string; target: string }>(
+    `/api/hosts/${serverId}/cronjobs`,
+    { body: JSON.stringify(payload), headers }
   );
 }
 

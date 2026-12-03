@@ -891,3 +891,47 @@ export interface ServerAccess {
   owner_id: number;
   user_ids: number[];
 }
+
+export type HostCronjobSource = "user_crontab" | "system_crontab" | "cron_d" | "systemd_timer";
+
+export interface HostCronjob {
+  id: string;
+  source: HostCronjobSource | string;
+  source_file: string;
+  user: string;
+  schedule: string;
+  command: string;
+  raw_line?: string;
+  description?: string;
+  next_run?: string;
+  last_run?: string;
+  enabled: boolean;
+  is_critical?: boolean;
+  critical_reason?: string;
+}
+
+export interface CreateHostCronjobPayload {
+  source: "user_crontab" | "system_crontab" | "cron_d";
+  cron_d_file?: string;
+  user?: string;
+  schedule: string;
+  command: string;
+  sudo_password?: string;
+}
+
+export interface DeleteHostCronjobPayload {
+  source: "user_crontab" | "system_crontab" | "cron_d";
+  source_file: string;
+  user?: string;
+  raw_line: string;
+  sudo_password?: string;
+}
+
+export interface HostCronjobsResponse {
+  server_id: number;
+  server_name: string;
+  cronjobs: HostCronjob[];
+  sources: string[];
+  warnings?: string[];
+  collected_at: string;
+}
