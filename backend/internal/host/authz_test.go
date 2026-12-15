@@ -35,6 +35,7 @@ func setupTestRouter(t *testing.T, db *gorm.DB, jwtSecret string) (*chi.Mux, *Ha
 			opRouter.Get("/api/hosts/{id}/packages/upgrade/stream", handler.UpgradePackagesStreamHandler)
 			opRouter.Put("/api/hosts/{id}/package-manager", handler.UpdatePackageManagerHandler)
 			opRouter.Post("/api/hosts/{id}/cronjobs", handler.CreateCronjobHandler)
+			opRouter.Put("/api/hosts/{id}/cronjobs", handler.UpdateCronjobHandler)
 			opRouter.Delete("/api/hosts/{id}/cronjobs", handler.DeleteCronjobHandler)
 		})
 
@@ -190,6 +191,32 @@ func TestAuthorizationBypass_PrivilegeEscalationDefense(t *testing.T) {
 
 		if rec.Code == http.StatusForbidden {
 			t.Errorf("Operator should have access to stream upgrade, but got 403 Forbidden")
+		}
+	})
+
+	t.Run("viewer cannot create, update, or delete cronjobs (403)", func(t *testing.T) {
+		for _, method := range []string{"POST", "PUT", "DELETE"} {
+			req := httptest.NewRequest(method, "/api/hosts/1/cronjobs", bytes.NewBufferString(`{}`))
+			req.Header.Set("Authorization", "Bearer "+viewerToken)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("SECURITY RISK: Expected 403 Forbidden for viewer %s cronjobs, got %d", method, rec.Code)
+			}
+		}
+	})
+
+	t.Run("operator update cronjob rejects invalid payload with 400 (not 403)", func(t *testing.T) {
+		req := httptest.NewRequest("PUT", "/api/hosts/1/cronjobs", bytes.NewBufferString(`{"source":"systemd_timer","old_raw_line":"x","schedule":"0 * * * *","command":"/bin/true"}`))
+		req.Header.Set("Authorization", "Bearer "+operatorToken)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("Expected 400 Bad Request for operator editing systemd_timer, got %d: %s", rec.Code, rec.Body.String())
 		}
 	})
 }

@@ -927,6 +927,16 @@ export interface DeleteHostCronjobPayload {
   sudo_password?: string;
 }
 
+export interface UpdateHostCronjobPayload {
+  source: "user_crontab" | "system_crontab" | "cron_d";
+  source_file: string;
+  user?: string;
+  old_raw_line: string;
+  schedule: string;
+  command: string;
+  sudo_password?: string;
+}
+
 export interface HostCronjobsResponse {
   server_id: number;
   server_name: string;

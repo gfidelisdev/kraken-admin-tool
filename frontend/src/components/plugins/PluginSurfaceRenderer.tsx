@@ -18,7 +18,16 @@ import {
   Layers,
   Copy,
   Check,
+  Upload,
+  X,
 } from "lucide-react";
+
+export interface PluginFileValue {
+  name: string;
+  type: string;
+  size: number;
+  base64: string;
+}
 
 interface PluginSurfaceRendererProps {
   pluginId: string;
@@ -37,6 +46,8 @@ interface UINode {
   label?: string;
   placeholder?: string;
   inputType?: "text" | "url" | "number" | "password" | "email";
+  accept?: string;
+  multiple?: boolean;
   disabled?: boolean;
   required?: boolean;
   checked?: boolean;
@@ -115,6 +126,10 @@ export function PluginSurfaceRenderer({
         } else if (node.type === "CodeEditor" && updates[node.id] === undefined && formValuesRef.current[node.id] === undefined) {
           updates[node.id] = "";
           prevNodeValuesRef.current[node.id] = "";
+        } else if (node.type === "FileInput" && updates[node.id] === undefined && formValuesRef.current[node.id] === undefined) {
+          const emptyVal = node.multiple ? [] : null;
+          updates[node.id] = emptyVal;
+          prevNodeValuesRef.current[node.id] = emptyVal;
         }
       }
       if (node.children) {
@@ -633,6 +648,178 @@ function PluginTextareaField({
   );
 }
 
+function readFileAsPluginValue(file: File): Promise<PluginFileValue> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+      const commaIdx = dataUrl.indexOf(",");
+      const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : "";
+      resolve({
+        name: file.name,
+        type: file.type || "",
+        size: file.size,
+        base64,
+      });
+    };
+    reader.onerror = () => reject(reader.error || new Error(`Falha ao ler o arquivo ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatPluginFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+// Dedicated uncontrolled file input field serializing files to PluginFileValue
+function PluginFileInputField({
+  node,
+  fieldVal,
+  updateFormField,
+  onEvent,
+  formValuesRef,
+}: {
+  node: UINode;
+  fieldVal: PluginFileValue | PluginFileValue[] | null | undefined;
+  updateFormField: (id: string, val: any) => void;
+  onEvent: (id: string, type: string, payload?: any) => void;
+  formValuesRef: React.MutableRefObject<Record<string, any>>;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const isMultiple = Boolean(node.multiple);
+  const [selectedFiles, setSelectedFiles] = useState<PluginFileValue[]>(() => {
+    if (Array.isArray(fieldVal)) return fieldVal;
+    if (fieldVal) return [fieldVal];
+    return [];
+  });
+  const [isReading, setIsReading] = useState(false);
+  const [readError, setReadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const normalized = Array.isArray(fieldVal) ? fieldVal : fieldVal ? [fieldVal] : [];
+    setSelectedFiles(normalized);
+    if (normalized.length === 0 && inputRef.current) {
+      inputRef.current.value = "";
+    }
+  }, [fieldVal]);
+
+  const emitChange = (files: PluginFileValue[]) => {
+    const firstFile = files.length > 0 ? files[0] : null;
+    const formVal = isMultiple ? files : firstFile;
+    if (node.id) {
+      updateFormField(node.id, formVal);
+      onEvent(node.actionId || node.id, "change", {
+        id: node.id,
+        value: firstFile,
+        file: firstFile,
+        files,
+        formData: { ...formValuesRef.current, [node.id]: formVal },
+        [node.id]: formVal,
+      });
+    } else if (node.actionId) {
+      onEvent(node.actionId, "change", {
+        value: firstFile,
+        file: firstFile,
+        files,
+        formData: { ...formValuesRef.current },
+      });
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    setReadError(null);
+    if (!fileList || fileList.length === 0) {
+      setSelectedFiles([]);
+      emitChange([]);
+      return;
+    }
+
+    setIsReading(true);
+    try {
+      const filesArray = Array.from(fileList);
+      const serialized = await Promise.all(filesArray.map(readFileAsPluginValue));
+      setSelectedFiles(serialized);
+      emitChange(serialized);
+    } catch (err: any) {
+      setReadError(err?.message || "Falha ao ler arquivo selecionado");
+    } finally {
+      setIsReading(false);
+    }
+  };
+
+  const handleClear = () => {
+    setReadError(null);
+    setSelectedFiles([]);
+    if (inputRef.current) {
+      inputRef.current.value = "";
+    }
+    emitChange([]);
+  };
+
+  return (
+    <div className="space-y-1.5 w-full">
+      {node.label && (
+        <label className="text-xs font-medium text-slate-300 block">
+          {node.label}
+          {node.required && <span className="text-rose-400 ml-1">*</span>}
+        </label>
+      )}
+      <div className="flex items-center gap-2">
+        <input
+          ref={inputRef}
+          type="file"
+          accept={node.accept}
+          multiple={isMultiple}
+          disabled={node.disabled || isReading}
+          required={node.required && selectedFiles.length === 0}
+          onChange={handleFileChange}
+          className="block w-full text-xs text-slate-300 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 shadow-sm transition-colors file:mr-3 file:rounded-md file:border-0 file:bg-sky-500/20 file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-sky-300 hover:file:bg-sky-500/30 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+        />
+        {selectedFiles.length > 0 && !node.disabled && (
+          <button
+            type="button"
+            onClick={handleClear}
+            title="Limpar arquivo(s)"
+            className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-xs text-slate-300 hover:text-white hover:border-slate-600 transition-colors shrink-0"
+          >
+            <X className="h-3.5 w-3.5" />
+            Limpar
+          </button>
+        )}
+      </div>
+      {isReading && (
+        <p className="text-[11px] text-sky-400 flex items-center gap-1.5">
+          <Upload className="h-3 w-3 animate-pulse" />
+          Lendo arquivo...
+        </p>
+      )}
+      {selectedFiles.length > 0 && !isReading && (
+        <ul className="space-y-1 pt-0.5">
+          {selectedFiles.map((f, idx) => (
+            <li
+              key={`${f.name}-${idx}`}
+              className="flex items-center justify-between text-[11px] font-mono text-slate-300 bg-slate-900/70 border border-slate-800 rounded-md px-2.5 py-1"
+            >
+              <span className="truncate mr-2" title={f.name}>
+                {f.name}
+              </span>
+              <span className="text-slate-500 shrink-0">{formatPluginFileSize(f.size)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {readError && <p className="text-[11px] text-rose-400">{readError}</p>}
+      {(node.description || node.helperText) && (
+        <p className="text-[11px] text-slate-400">{node.description || node.helperText}</p>
+      )}
+    </div>
+  );
+}
+
 // Recursive Native Declarative Renderer with deterministic React keys
 function renderNode(
   node: UINode,
@@ -824,6 +1011,23 @@ function renderNode(
 
       return (
         <PluginTextInputField
+          key={nodeKey}
+          node={node}
+          fieldVal={fieldVal}
+          updateFormField={updateFormField}
+          onEvent={onEvent}
+          formValuesRef={formValuesRef}
+        />
+      );
+    }
+
+    case "FileInput": {
+      const fieldVal = node.id && formValues[node.id] !== undefined
+        ? formValues[node.id]
+        : (node.value ?? node.defaultValue ?? (node.multiple ? [] : null));
+
+      return (
+        <PluginFileInputField
           key={nodeKey}
           node={node}
           fieldVal={fieldVal}

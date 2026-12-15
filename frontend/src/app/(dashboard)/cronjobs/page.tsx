@@ -13,11 +13,12 @@ import {
   CalendarClock,
   User as UserIcon,
   Plus,
+  Pencil,
   Trash2,
   ShieldAlert,
   X,
 } from "lucide-react";
-import { getHostCronjobs, createHostCronjob, deleteHostCronjob } from "@/lib/api";
+import { getHostCronjobs, createHostCronjob, updateHostCronjob, deleteHostCronjob } from "@/lib/api";
 import { HostCronjob, HostCronjobsResponse } from "@/types";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -85,6 +86,16 @@ export default function CronjobsPage() {
   const [createSudoPassword, setCreateSudoPassword] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
+
+  // Edit modal state
+  const [editTarget, setEditTarget] = useState<HostCronjob | null>(null);
+  const [editUser, setEditUser] = useState("");
+  const [editSchedule, setEditSchedule] = useState("");
+  const [editCommand, setEditCommand] = useState("");
+  const [editSudoPassword, setEditSudoPassword] = useState("");
+  const [editConfirmedCritical, setEditConfirmedCritical] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
 
   // Delete modal state
   const [deleteTarget, setDeleteTarget] = useState<HostCronjob | null>(null);
@@ -185,6 +196,45 @@ export default function CronjobsPage() {
       setCreateError(err instanceof Error ? err.message : "Failed to create cronjob");
     } finally {
       setIsCreating(false);
+    }
+  };
+
+  const openEditModal = (job: HostCronjob) => {
+    setEditTarget(job);
+    setEditUser(job.user || "");
+    setEditSchedule(job.schedule || "");
+    setEditCommand(job.command || "");
+    setEditSudoPassword("");
+    setEditConfirmedCritical(false);
+    setEditError(null);
+  };
+
+  const handleEditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeServer?.id || !editTarget) return;
+    if (editTarget.is_critical && !editConfirmedCritical) return;
+
+    setEditError(null);
+    setIsEditing(true);
+    try {
+      await updateHostCronjob(activeServer.id, {
+        source: editTarget.source as "user_crontab" | "system_crontab" | "cron_d",
+        source_file: editTarget.source_file,
+        user:
+          editTarget.source === "user_crontab"
+            ? editTarget.user || undefined
+            : editUser.trim() || "root",
+        old_raw_line: editTarget.raw_line || "",
+        schedule: editSchedule.trim(),
+        command: editCommand.trim(),
+        sudo_password: editSudoPassword || undefined,
+      });
+      setEditTarget(null);
+      await fetchCronjobs();
+    } catch (err: unknown) {
+      setEditError(err instanceof Error ? err.message : "Failed to update cronjob");
+    } finally {
+      setIsEditing(false);
     }
   };
 
@@ -479,19 +529,34 @@ export default function CronjobsPage() {
                         {canManage && (
                           <TableCell className="text-right">
                             {canDelete ? (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => openDeleteModal(job)}
-                                title={
-                                  job.is_critical
-                                    ? `Remove critical cronjob (${job.critical_reason})`
-                                    : "Remove cronjob"
-                                }
-                                className="h-8 w-8 p-0 text-slate-400 hover:text-red-400 hover:bg-red-500/10"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </Button>
+                              <div className="inline-flex items-center justify-end gap-1">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => openEditModal(job)}
+                                  title={
+                                    job.is_critical
+                                      ? `Edit critical cronjob (${job.critical_reason})`
+                                      : "Edit cronjob"
+                                  }
+                                  className="h-8 w-8 p-0 text-slate-400 hover:text-sky-400 hover:bg-sky-500/10"
+                                >
+                                  <Pencil className="h-4 w-4" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => openDeleteModal(job)}
+                                  title={
+                                    job.is_critical
+                                      ? `Remove critical cronjob (${job.critical_reason})`
+                                      : "Remove cronjob"
+                                  }
+                                  className="h-8 w-8 p-0 text-slate-400 hover:text-red-400 hover:bg-red-500/10"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              </div>
                             ) : (
                               <span className="text-[11px] text-slate-600 font-mono">read-only</span>
                             )}
@@ -658,6 +723,167 @@ export default function CronjobsPage() {
                 </Button>
                 <Button type="submit" disabled={isCreating}>
                   {isCreating ? "Saving..." : "Create Cronjob"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Cronjob Modal */}
+      {editTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <Pencil className="h-5 w-5 text-sky-400" />
+                <h2 className="text-base font-semibold text-white">Edit Cronjob</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleEditSubmit} className="p-5 space-y-4">
+              {editTarget.is_critical && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 flex items-start gap-2.5 text-xs text-amber-300">
+                  <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">Warning: Critical / System Cronjob</p>
+                    <p className="text-amber-300/80 mt-0.5">
+                      {editTarget.critical_reason ||
+                        "This job runs with elevated/root privileges or manages critical system tasks."}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-xs font-mono space-y-1">
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Source:</span>
+                  <span className="text-slate-200">
+                    {SOURCE_LABELS[editTarget.source] || editTarget.source}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Location:</span>
+                  <span className="text-slate-200 truncate max-w-[300px]" title={editTarget.source_file}>
+                    {editTarget.source_file}
+                  </span>
+                </div>
+                {editTarget.source === "user_crontab" && (
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span>User:</span>
+                    <span className="text-slate-200">{editTarget.user || "-"}</span>
+                  </div>
+                )}
+              </div>
+
+              {editTarget.source !== "user_crontab" && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    Run As User
+                  </label>
+                  <Input
+                    value={editUser}
+                    onChange={(e) => setEditUser(e.target.value)}
+                    placeholder="root"
+                    required
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Schedule (5-field cron or @macro)
+                </label>
+                <Input
+                  value={editSchedule}
+                  onChange={(e) => setEditSchedule(e.target.value)}
+                  placeholder="0 2 * * *"
+                  className="font-mono"
+                  required
+                />
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {SCHEDULE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.value}
+                      type="button"
+                      onClick={() => setEditSchedule(preset.value)}
+                      className="text-[11px] font-mono px-2 py-0.5 rounded border border-slate-800 bg-slate-900 text-slate-300 hover:border-sky-500/40 hover:text-sky-300 transition-colors"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Command
+                </label>
+                <Input
+                  value={editCommand}
+                  onChange={(e) => setEditCommand(e.target.value)}
+                  placeholder="/usr/local/bin/backup.sh >> /var/log/backup.log 2>&1"
+                  className="font-mono"
+                  required
+                />
+              </div>
+
+              {(editTarget.source !== "user_crontab" || editTarget.user === "root") && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    Sudo Password (optional if saved)
+                  </label>
+                  <Input
+                    type="password"
+                    value={editSudoPassword}
+                    onChange={(e) => setEditSudoPassword(e.target.value)}
+                    placeholder="Leave blank to use saved host sudo policy"
+                  />
+                </div>
+              )}
+
+              {editTarget.is_critical && (
+                <label className="flex items-start gap-2.5 text-xs text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={editConfirmedCritical}
+                    onChange={(e) => setEditConfirmedCritical(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-700 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                  />
+                  <span>
+                    I understand this is a critical/root/system cronjob and want to save these
+                    changes.
+                  </span>
+                </label>
+              )}
+
+              {editError && (
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-300">
+                  {editError}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setEditTarget(null)}
+                  disabled={isEditing}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={isEditing || (Boolean(editTarget.is_critical) && !editConfirmedCritical)}
+                >
+                  {isEditing ? "Saving..." : "Save Changes"}
                 </Button>
               </div>
             </form>

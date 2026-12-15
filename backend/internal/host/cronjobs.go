@@ -65,6 +65,17 @@ type DeleteCronjobRequest struct {
 	SudoPassword string `json:"sudo_password,omitempty"`
 }
 
+// UpdateCronjobRequest is the payload for PUT /api/hosts/{id}/cronjobs.
+type UpdateCronjobRequest struct {
+	Source       string `json:"source"` // "user_crontab" | "system_crontab" | "cron_d"
+	SourceFile   string `json:"source_file"`
+	User         string `json:"user,omitempty"`
+	OldRawLine   string `json:"old_raw_line"`
+	Schedule     string `json:"schedule"`
+	Command      string `json:"command"`
+	SudoPassword string `json:"sudo_password,omitempty"`
+}
+
 const cronProbeCommand = `sh -c '
 PATH="$PATH:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/usr/local/sbin"
 echo "===CURRENT_USER==="
@@ -544,6 +555,178 @@ func (h *Handler) DeleteCronjobHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]string{
 		"message": "Cronjob removed successfully",
 		"target":  targetDesc,
+	})
+}
+
+// UpdateCronjobHandler replaces an existing cronjob line in a user crontab, /etc/crontab, or /etc/cron.d/.
+func (h *Handler) UpdateCronjobHandler(w http.ResponseWriter, r *http.Request) {
+	idParam := chi.URLParam(r, "id")
+	id, err := strconv.ParseUint(idParam, 10, 32)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Invalid server ID"})
+		return
+	}
+
+	var req UpdateCronjobRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Invalid request payload"})
+		return
+	}
+
+	if strings.TrimSpace(req.OldRawLine) == "" || strings.ContainsAny(req.OldRawLine, "\r\n\x00") {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Invalid old_raw_line parameter"})
+		return
+	}
+
+	if err := ValidateCronSchedule(req.Schedule); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	cmdStr := strings.TrimSpace(req.Command)
+	if cmdStr == "" || strings.ContainsAny(cmdStr, "\r\n\x00") {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Command cannot be empty or contain newlines"})
+		return
+	}
+
+	oldB64 := base64.StdEncoding.EncodeToString([]byte(req.OldRawLine))
+	var newLine string
+	var shellCmd string
+	targetDesc := req.SourceFile
+
+	switch req.Source {
+	case "user_crontab":
+		targetUser := strings.TrimSpace(req.User)
+		if targetUser != "" {
+			if err := ValidateLinuxUsername(targetUser); err != nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				return
+			}
+		}
+		newLine = fmt.Sprintf("%s %s", strings.TrimSpace(req.Schedule), cmdStr)
+		newB64 := base64.StdEncoding.EncodeToString([]byte(newLine))
+		if targetUser != "" {
+			targetDesc = "crontab:" + targetUser
+			shellCmd = fmt.Sprintf(
+				`sh -c 'OLD=$(printf "%%s" %q | base64 -d); NEW=$(printf "%%s" %q | base64 -d); export OLD NEW; TMP=$(mktemp) && (crontab -u %s -l 2>/dev/null || true) | awk "!r && \$0==ENVIRON[\"OLD\"] {print ENVIRON[\"NEW\"]; r=1; next} {print} END {if (!r) exit 42}" > "$TMP" && crontab -u %s "$TMP"; RC=$?; rm -f "$TMP"; exit $RC'`,
+				oldB64, newB64, targetUser, targetUser,
+			)
+		} else {
+			shellCmd = fmt.Sprintf(
+				`sh -c 'OLD=$(printf "%%s" %q | base64 -d); NEW=$(printf "%%s" %q | base64 -d); export OLD NEW; TMP=$(mktemp) && (crontab -l 2>/dev/null || true) | awk "!r && \$0==ENVIRON[\"OLD\"] {print ENVIRON[\"NEW\"]; r=1; next} {print} END {if (!r) exit 42}" > "$TMP" && crontab "$TMP"; RC=$?; rm -f "$TMP"; exit $RC'`,
+				oldB64, newB64,
+			)
+		}
+
+	case "system_crontab":
+		if err := ValidateLinuxUsername(req.User); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		newLine = fmt.Sprintf("%s %s %s", strings.TrimSpace(req.Schedule), strings.TrimSpace(req.User), cmdStr)
+		newB64 := base64.StdEncoding.EncodeToString([]byte(newLine))
+		targetDesc = "/etc/crontab"
+		shellCmd = fmt.Sprintf(
+			`sh -c 'OLD=$(printf "%%s" %q | base64 -d); NEW=$(printf "%%s" %q | base64 -d); export OLD NEW; TMP=$(mktemp) && awk "!r && \$0==ENVIRON[\"OLD\"] {print ENVIRON[\"NEW\"]; r=1; next} {print} END {if (!r) exit 42}" /etc/crontab > "$TMP" && chmod 0644 "$TMP" && mv "$TMP" /etc/crontab; RC=$?; rm -f "$TMP"; exit $RC'`,
+			oldB64, newB64,
+		)
+
+	case "cron_d":
+		if err := ValidateLinuxUsername(req.User); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		fileName := strings.TrimPrefix(strings.TrimSpace(req.SourceFile), "/etc/cron.d/")
+		if err := ValidateCronDFilename(fileName); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		filePath := "/etc/cron.d/" + fileName
+		newLine = fmt.Sprintf("%s %s %s", strings.TrimSpace(req.Schedule), strings.TrimSpace(req.User), cmdStr)
+		newB64 := base64.StdEncoding.EncodeToString([]byte(newLine))
+		targetDesc = filePath
+		shellCmd = fmt.Sprintf(
+			`sh -c 'OLD=$(printf "%%s" %q | base64 -d); NEW=$(printf "%%s" %q | base64 -d); export OLD NEW; TMP=$(mktemp) && awk "!r && \$0==ENVIRON[\"OLD\"] {print ENVIRON[\"NEW\"]; r=1; next} {print} END {if (!r) exit 42}" %s > "$TMP" && chmod 0644 "$TMP" && mv "$TMP" %s; RC=$?; rm -f "$TMP"; exit $RC'`,
+			oldB64, newB64, filePath, filePath,
+		)
+
+	case "systemd_timer":
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Systemd timers are read-only and cannot be edited as crontab entries"})
+		return
+
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Unsupported cronjob source: " + req.Source})
+		return
+	}
+
+	server, exec, err := h.resolveServerAndExecutor(r, uint(id))
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Failed to connect to host: " + err.Error()})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+
+	stdout, stderr, exitCode, execErr := h.runCronCmd(ctx, r, server, exec, shellCmd, req.SudoPassword)
+
+	username, userID := "system", uint(0)
+	if u := auth.GetUserFromContext(r.Context()); u != nil {
+		username, userID = u.Username, u.UserID
+	}
+
+	if execErr != nil || exitCode != 0 {
+		errMsg := strings.TrimSpace(stderr)
+		if exitCode == 42 {
+			errMsg = "Original cronjob line was not found; please refresh and try again"
+		}
+		if errMsg == "" {
+			errMsg = strings.TrimSpace(stdout)
+		}
+		if errMsg == "" && execErr != nil {
+			errMsg = execErr.Error()
+		}
+		audit.Log(h.DB, userID, username, "CRONJOB_UPDATE", "docker_server", fmt.Sprintf("%s (%s)", server.Name, targetDesc), req.OldRawLine+" => "+newLine+" -> "+errMsg, "FAILED")
+		w.Header().Set("Content-Type", "application/json")
+		if exitCode == 42 {
+			w.WriteHeader(http.StatusConflict)
+		} else {
+			w.WriteHeader(http.StatusBadRequest)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": fmt.Sprintf("Failed to update cronjob (exit %d): %s", exitCode, errMsg)})
+		return
+	}
+
+	audit.Log(h.DB, userID, username, "CRONJOB_UPDATE", "docker_server", fmt.Sprintf("%s (%s)", server.Name, targetDesc), req.OldRawLine+" => "+newLine, "SUCCESS")
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"message": "Cronjob updated successfully",
+		"target":  targetDesc,
+		"line":    newLine,
 	})
 }
 

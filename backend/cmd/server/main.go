@@ -421,6 +421,7 @@ func main() {
 				opRouter.Get("/{id}/packages/upgrade/stream", hostHandler.UpgradePackagesStreamHandler)
 				opRouter.Put("/{id}/package-manager", hostHandler.UpdatePackageManagerHandler)
 				opRouter.Post("/{id}/cronjobs", hostHandler.CreateCronjobHandler)
+				opRouter.Put("/{id}/cronjobs", hostHandler.UpdateCronjobHandler)
 				opRouter.Delete("/{id}/cronjobs", hostHandler.DeleteCronjobHandler)
 				opRouter.Post("/{id}/sources/links/{linkId}/confirm", sourceHandler.ConfirmSourceLinkHandler)
 				opRouter.Post("/{id}/sources/links/{linkId}/reject", sourceHandler.RejectSourceLinkHandler)

@@ -15,6 +15,7 @@ import {
   HostPackageStatus,
   HostCronjobsResponse,
   CreateHostCronjobPayload,
+  UpdateHostCronjobPayload,
   DeleteHostCronjobPayload,
   PackageUpgradeLog,
   PackageUpgradeResult,
@@ -1331,6 +1332,19 @@ export async function createHostCronjob(
   const headers: Record<string, string> = {};
   if (payload.sudo_password) headers["X-Sudo-Password"] = payload.sudo_password;
   return api.post<{ message: string; target: string; line: string }>(
+    `/api/hosts/${serverId}/cronjobs`,
+    payload,
+    { headers }
+  );
+}
+
+export async function updateHostCronjob(
+  serverId: number,
+  payload: UpdateHostCronjobPayload
+): Promise<{ message: string; target: string; line: string }> {
+  const headers: Record<string, string> = {};
+  if (payload.sudo_password) headers["X-Sudo-Password"] = payload.sudo_password;
+  return api.put<{ message: string; target: string; line: string }>(
     `/api/hosts/${serverId}/cronjobs`,
     payload,
     { headers }

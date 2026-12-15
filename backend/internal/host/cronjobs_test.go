@@ -1,6 +1,12 @@
 package host
 
 import (
+	"encoding/base64"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -112,5 +118,53 @@ func TestCronValidationHelpers(t *testing.T) {
 	}
 	if err := ValidateCronDFilename("../passwd"); err == nil {
 		t.Errorf("expected path traversal cron.d filename to fail")
+	}
+}
+
+func TestCronUpdateAwkReplacement(t *testing.T) {
+	tmpDir := t.TempDir()
+	cronFile := filepath.Join(tmpDir, "test_crontab")
+
+	oldLine := `0 */12 * * * root test -x /usr/bin/certbot -a \! -d /run/systemd/system && certbot -q renew`
+	newLine := `30 */6 * * * root test -x /usr/bin/certbot -a \! -d /run/systemd/system && certbot -q renew`
+	initialContent := "SHELL=/bin/sh\n" + oldLine + "\n@daily root /usr/local/bin/other.sh\n"
+
+	if err := os.WriteFile(cronFile, []byte(initialContent), 0644); err != nil {
+		t.Fatalf("failed to write temp cron file: %v", err)
+	}
+
+	oldB64 := base64.StdEncoding.EncodeToString([]byte(oldLine))
+	newB64 := base64.StdEncoding.EncodeToString([]byte(newLine))
+	shellCmd := fmt.Sprintf(
+		`OLD=$(printf "%%s" %q | base64 -d); NEW=$(printf "%%s" %q | base64 -d); export OLD NEW; TMP=$(mktemp) && awk "!r && \$0==ENVIRON[\"OLD\"] {print ENVIRON[\"NEW\"]; r=1; next} {print} END {if (!r) exit 42}" %s > "$TMP" && chmod 0644 "$TMP" && mv "$TMP" %s; RC=$?; rm -f "$TMP"; exit $RC`,
+		oldB64, newB64, cronFile, cronFile,
+	)
+
+	cmd := exec.Command("sh", "-c", shellCmd)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("expected awk replacement to succeed, got err=%v out=%s", err, string(out))
+	}
+
+	updatedBytes, err := os.ReadFile(cronFile)
+	if err != nil {
+		t.Fatalf("failed to read updated cron file: %v", err)
+	}
+	updated := string(updatedBytes)
+	if !strings.Contains(updated, newLine) || strings.Contains(updated, oldLine) {
+		t.Fatalf("unexpected updated content:\n%s", updated)
+	}
+	if !strings.Contains(updated, "@daily root /usr/local/bin/other.sh") {
+		t.Fatalf("other cron lines should be preserved, got:\n%s", updated)
+	}
+
+	// Re-running with oldLine should exit 42 and not modify the file
+	cmd2 := exec.Command("sh", "-c", shellCmd)
+	err = cmd2.Run()
+	if err == nil {
+		t.Fatalf("expected exit 42 when old line is missing, got nil")
+	}
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok || exitErr.ExitCode() != 42 {
+		t.Fatalf("expected exit code 42, got %v", err)
 	}
 }
