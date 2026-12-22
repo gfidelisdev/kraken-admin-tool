@@ -258,7 +258,8 @@ Only declare permissions strictly required by your plugin:
 - `hosts:exec` — Dispatches administrative SSH commands on target hosts.
 - `k8s:read` — Queries Kubernetes Pods, Deployments, and Namespaces.
 - `k8s:write` — Restarts or scales Kubernetes workloads.
-- `storage:kv` — Reads and writes scoped key-value persistent storage.
+- `storage:kv` — Reads and writes scoped key-value persistent storage (plaintext — use only for non-sensitive config).
+- `storage:secrets` — Stores and JIT-resolves AES-256-GCM encrypted secrets isolated per plugin and user (`self.kraken.secrets.{set,list,has,delete}`, `GET/POST/DELETE /api/plugins/{id}/secrets`, WASM `kraken_secret_{get,set,delete}`). Plaintext is never returned to the frontend; pass `"$secret:<name>"` or `{"$secret":"<name>"}` in backend action payloads to inject decrypted values server-side into container/WASM runtimes.
 - `http:outbound` — Enables outbound HTTP calls to domains declared in `allowed_hosts`. The worker SDK transparently routes cross-origin `fetch()` (or `kraken.http.fetch`) through the Kraken backend, since the app CSP blocks direct cross-origin requests from workers. Loopback/link-local destinations are always blocked; redirects are re-validated against `allowed_hosts`.
 - `credentials:resolve` — Dynamically resolves server logon secrets (SSH keys, passwords) Just-in-Time for external Key Vaults.
 - `credentials:manage` — Manages external Key Vault secrets (list, create, bind, test connection).
@@ -283,14 +284,22 @@ kraken.on(actionId, async (payload, eventType) => { ... });
 // 3. Call backend action (invokes backend/plugin.wasm or container)
 const result = await kraken.backend.call(actionName, payloadObject);
 
-// 4. Scoped persistent Key-Value storage
+// 4. Scoped persistent Key-Value storage (plaintext — non-sensitive config only)
 await kraken.kv.set("last_run", new Date().toISOString());
 const lastRun = await kraken.kv.get("last_run");
 
-// 5. Logging (forwarded safely to host terminal and audit log)
+// 5. Scoped AES-256-GCM encrypted secrets (requires "storage:secrets")
+// Plaintext is never returned to the worker; reference secrets as "$secret:<name>" in backend.call()
+await kraken.secrets.set("db_password", "s3cr3t", { content_type: "password", description: "DB password" });
+const { secrets } = await kraken.secrets.list(); // metadata only
+const { exists } = await kraken.secrets.has("db_password");
+const queryRes = await kraken.backend.call("db.query", { host: "db.internal", password: "$secret:db_password" });
+await kraken.secrets.delete("db_password");
+
+// 6. Logging (forwarded safely to host terminal and audit log)
 kraken.log("Audit complete", { count: 42 });
 
-// 6. Context variables
+// 7. Context variables
 const currentSurface = self.kraken.surface; // "page" | "widget" | "tab"
 const pluginId = self.kraken.pluginId;
 ```

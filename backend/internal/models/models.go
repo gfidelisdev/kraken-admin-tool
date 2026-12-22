@@ -823,6 +823,42 @@ type PluginKVStore struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// PluginSecret provides isolated AES-256-GCM encrypted secret storage for plugins.
+// EncryptedValue is never serialized in JSON responses and is only decrypted server-side JIT.
+type PluginSecret struct {
+	ID             uint      `gorm:"primaryKey" json:"id"`
+	PluginID       string    `gorm:"size:128;index:idx_plugin_user_secret,unique;not null" json:"plugin_id"`
+	Name           string    `gorm:"size:255;index:idx_plugin_user_secret,unique;not null" json:"name"`
+	EncryptedValue string    `gorm:"type:text;not null" json:"-"`
+	ContentType    string    `gorm:"size:64;default:'password'" json:"content_type,omitempty"`
+	Description    string    `gorm:"size:255" json:"description,omitempty"`
+	UserID         uint      `gorm:"default:0;index:idx_plugin_user_secret,unique;not null" json:"user_id"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+// PluginSecretMetadata is the safe public representation of a stored plugin secret (no plaintext value).
+type PluginSecretMetadata struct {
+	Name        string    `json:"name"`
+	ContentType string    `json:"content_type,omitempty"`
+	Description string    `json:"description,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// PutPluginSecretRequest creates or updates an encrypted secret scoped to a plugin and user.
+type PutPluginSecretRequest struct {
+	Name        string `json:"name"`
+	Value       string `json:"value"`
+	ContentType string `json:"content_type,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// ListPluginSecretsResponse returns metadata for all secrets belonging to a plugin and user.
+type ListPluginSecretsResponse struct {
+	Secrets []PluginSecretMetadata `json:"secrets"`
+}
+
 // PluginCatalogSource represents an online repository of plugins (index.json)
 type PluginCatalogSource struct {
 	ID              uint       `gorm:"primaryKey" json:"id"`

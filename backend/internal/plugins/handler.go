@@ -663,6 +663,93 @@ func (h *Handler) TestVaultConnectionHandler(w http.ResponseWriter, r *http.Requ
 	respondJSON(w, http.StatusOK, resp)
 }
 
+// ListPluginSecretsHandler lists encrypted secret metadata (never plaintext) for a plugin and current user.
+func (h *Handler) ListPluginSecretsHandler(w http.ResponseWriter, r *http.Request) {
+	claims := auth.GetUserFromContext(r.Context())
+	if claims == nil {
+		respondJSON(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
+		return
+	}
+	if claims.Role != "admin" && claims.Role != "operator" {
+		respondJSON(w, http.StatusForbidden, map[string]string{"error": "Forbidden: insufficient permissions"})
+		return
+	}
+
+	pluginID := chi.URLParam(r, "id")
+	if strings.TrimSpace(pluginID) == "" {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "Plugin ID is required"})
+		return
+	}
+
+	resp, err := h.mgr.ListPluginSecrets(r.Context(), pluginID, claims.UserID)
+	if err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	respondJSON(w, http.StatusOK, resp)
+}
+
+// PutPluginSecretHandler encrypts and stores a plugin secret scoped to the current user.
+func (h *Handler) PutPluginSecretHandler(w http.ResponseWriter, r *http.Request) {
+	claims := auth.GetUserFromContext(r.Context())
+	if claims == nil {
+		respondJSON(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
+		return
+	}
+	if claims.Role != "admin" && claims.Role != "operator" {
+		respondJSON(w, http.StatusForbidden, map[string]string{"error": "Forbidden: insufficient permissions"})
+		return
+	}
+
+	pluginID := chi.URLParam(r, "id")
+	if strings.TrimSpace(pluginID) == "" {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "Plugin ID is required"})
+		return
+	}
+
+	var req models.PutPluginSecretRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid request body"})
+		return
+	}
+
+	meta, err := h.mgr.PutPluginSecret(r.Context(), pluginID, req, claims.UserID, claims.Username)
+	if err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	respondJSON(w, http.StatusCreated, meta)
+}
+
+// DeletePluginSecretHandler deletes a stored plugin secret scoped to the current user.
+func (h *Handler) DeletePluginSecretHandler(w http.ResponseWriter, r *http.Request) {
+	claims := auth.GetUserFromContext(r.Context())
+	if claims == nil {
+		respondJSON(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
+		return
+	}
+	if claims.Role != "admin" && claims.Role != "operator" {
+		respondJSON(w, http.StatusForbidden, map[string]string{"error": "Forbidden: insufficient permissions"})
+		return
+	}
+
+	pluginID := chi.URLParam(r, "id")
+	secretName := chi.URLParam(r, "name")
+	if strings.TrimSpace(pluginID) == "" || strings.TrimSpace(secretName) == "" {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "Plugin ID and secret name are required"})
+		return
+	}
+
+	if err := h.mgr.DeletePluginSecret(r.Context(), pluginID, secretName, claims.UserID, claims.Username); err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	respondJSON(w, http.StatusOK, map[string]string{"status": "deleted", "name": secretName})
+}
+
 func respondJSON(w http.ResponseWriter, statusCode int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)

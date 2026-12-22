@@ -91,7 +91,7 @@ func NewManager(ctx context.Context, db *gorm.DB, dockerService *docker.DockerSe
 			_ = db.Migrator().DropIndex(&models.PluginKVStore{}, "idx_plugin_kv")
 		}
 		_ = db.Exec("DROP INDEX IF EXISTS idx_plugin_kv").Error
-		_ = db.AutoMigrate(&models.PluginKVStore{})
+		_ = db.AutoMigrate(&models.PluginKVStore{}, &models.PluginSecret{})
 		db.Where("user_id = 0 AND plugin_id = ?", "com.kraken.azure-keyvault").Delete(&models.PluginKVStore{})
 	}
 
@@ -807,8 +807,9 @@ func (m *Manager) DeletePlugin(ctx context.Context, pluginID string, username st
 	// Clear per-user plugin states
 	m.db.Where("plugin_id = ?", pluginID).Delete(&models.UserPluginState{})
 
-	// Clear KV storage for plugin
+	// Clear KV storage and encrypted secrets for plugin
 	m.db.Where("plugin_id = ?", pluginID).Delete(&models.PluginKVStore{})
+	m.db.Where("plugin_id = ?", pluginID).Delete(&models.PluginSecret{})
 
 	// Delete record
 	m.db.Delete(&p)
@@ -947,6 +948,68 @@ func (m *Manager) CallPlugin(
 		return map[string]string{"status": "ok"}, nil
 	}
 
+	// Security Check: Direct reading of encrypted plugin secrets is forbidden via CallPlugin
+	if action == "secrets.get" || action == "secret_get" {
+		return nil, errors.New("direct reading of plugin secrets is forbidden; use '$secret:<name>' references in backend actions")
+	}
+
+	// 1b. Built-in encrypted secrets management (AES-256-GCM via krakencrypto, must precede WASM/container delegation)
+	if action == "secrets.set" || action == "secret_set" {
+		if !permMap["storage:secrets"] {
+			return nil, fmt.Errorf("plugin '%s' lacks mandatory permission 'storage:secrets'", pluginID)
+		}
+		payloadBytes, err := json.Marshal(payload)
+		if err != nil {
+			return nil, errors.New("secrets.set requires {name, value} object")
+		}
+		var req models.PutPluginSecretRequest
+		if err := json.Unmarshal(payloadBytes, &req); err != nil {
+			return nil, errors.New("secrets.set requires {name, value} object")
+		}
+		return m.PutPluginSecret(ctx, pluginID, req, userID, username)
+	}
+	if action == "secrets.list" || action == "secret_list" {
+		if !permMap["storage:secrets"] {
+			return nil, fmt.Errorf("plugin '%s' lacks mandatory permission 'storage:secrets'", pluginID)
+		}
+		return m.ListPluginSecrets(ctx, pluginID, userID)
+	}
+	if action == "secrets.has" || action == "secret_has" {
+		if !permMap["storage:secrets"] {
+			return nil, fmt.Errorf("plugin '%s' lacks mandatory permission 'storage:secrets'", pluginID)
+		}
+		var name string
+		if s, ok := payload.(string); ok {
+			name = s
+		} else if pMap, ok := payload.(map[string]interface{}); ok {
+			if n, exists := pMap["name"]; exists {
+				name = fmt.Sprintf("%v", n)
+			}
+		}
+		exists, err := m.HasPluginSecret(ctx, pluginID, name, userID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]interface{}{"name": strings.TrimSpace(name), "exists": exists}, nil
+	}
+	if action == "secrets.delete" || action == "secret_delete" {
+		if !permMap["storage:secrets"] {
+			return nil, fmt.Errorf("plugin '%s' lacks mandatory permission 'storage:secrets'", pluginID)
+		}
+		var name string
+		if s, ok := payload.(string); ok {
+			name = s
+		} else if pMap, ok := payload.(map[string]interface{}); ok {
+			if n, exists := pMap["name"]; exists {
+				name = fmt.Sprintf("%v", n)
+			}
+		}
+		if err := m.DeletePluginSecret(ctx, pluginID, name, userID, username); err != nil {
+			return nil, err
+		}
+		return map[string]string{"status": "deleted", "name": strings.TrimSpace(name)}, nil
+	}
+
 	if httpOutboundActions[action] {
 		if !permMap["http:outbound"] {
 			return nil, fmt.Errorf("plugin '%s' lacks mandatory permission 'http:outbound'", pluginID)
@@ -956,6 +1019,14 @@ func (m *Manager) CallPlugin(
 
 	// 2. WASM Runtime
 	if manifest.Runtime.Type == "wasm" {
+		execPayload := payload
+		if permMap["storage:secrets"] {
+			resolvedPayload, resErr := m.resolvePayloadSecrets(pluginID, payload, userID)
+			if resErr != nil {
+				return nil, resErr
+			}
+			execPayload = resolvedPayload
+		}
 		entrypoint := filepath.Join(p.InstallPath, manifest.Runtime.Entrypoint)
 		bridge := &WasmHostBridge{
 			PluginID:          pluginID,
@@ -969,7 +1040,7 @@ func (m *Manager) CallPlugin(
 				}
 			},
 		}
-		rawRes, execErr := m.wasm.Execute(ctx, entrypoint, action, payload, bridge)
+		rawRes, execErr := m.wasm.Execute(ctx, entrypoint, action, execPayload, bridge)
 		if execErr != nil {
 			// Fallback to KV-backed vault actions if WASM execution fails and plugin has storage:kv
 			if permMap["storage:kv"] {
@@ -1003,6 +1074,14 @@ func (m *Manager) CallPlugin(
 
 	// 3. Container Runtime
 	if manifest.Runtime.Type == "container" {
+		execPayload := payload
+		if permMap["storage:secrets"] {
+			resolvedPayload, resErr := m.resolvePayloadSecrets(pluginID, payload, userID)
+			if resErr != nil {
+				return nil, resErr
+			}
+			execPayload = resolvedPayload
+		}
 		if p.InstallationID == "" || p.InstanceSecret == "" {
 			if p.InstallationID == "" {
 				p.InstallationID = sidecarauth.GenerateInstallationID()
@@ -1019,7 +1098,7 @@ func (m *Manager) CallPlugin(
 		if claims := auth.GetUserFromContext(ctx); claims != nil {
 			sessionID = claims.ID
 		}
-		return m.container.ExecuteCall(ctx, &p, &manifest, action, payload, username, userRole, userID, sessionID, grantedPerms)
+		return m.container.ExecuteCall(ctx, &p, &manifest, action, execPayload, username, userRole, userID, sessionID, grantedPerms)
 	}
 
 	// 4. Built-in action handling for generic host primitives

@@ -133,6 +133,7 @@ func InitDB(cfg *config.Config) (*Handle, error) {
 		&models.SourceLink{},
 		&models.InstalledPlugin{},
 		&models.PluginKVStore{},
+		&models.PluginSecret{},
 		&models.PluginCatalogSource{},
 		&models.PluginTrustedKey{},
 		&models.SystemNetworkConfig{},

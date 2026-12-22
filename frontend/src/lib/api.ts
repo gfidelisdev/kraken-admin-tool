@@ -17,6 +17,9 @@ import {
   CreateHostCronjobPayload,
   UpdateHostCronjobPayload,
   DeleteHostCronjobPayload,
+  HostProcessesResponse,
+  HostProcessDetailsResponse,
+  ProcessSignal,
   PackageUpgradeLog,
   PackageUpgradeResult,
   ActiveUpgradeJob,
@@ -47,6 +50,9 @@ import {
   VaultSecretItem,
   TestVaultConnectionRequest,
   TestVaultConnectionResponse,
+  PluginSecretMetadata,
+  PutPluginSecretRequest,
+  ListPluginSecretsResponse,
   AuthResponse,
   SetupStatusResponse,
   InitialSetupRequest,
@@ -1251,6 +1257,34 @@ export async function testPluginVaultConnection(
   );
 }
 
+// Native Encrypted Plugin Secrets (AES-256-GCM)
+export async function listPluginSecrets(
+  pluginId: string
+): Promise<ListPluginSecretsResponse> {
+  return api.get<ListPluginSecretsResponse>(
+    `/api/plugins/${encodeURIComponent(pluginId)}/secrets`
+  );
+}
+
+export async function putPluginSecret(
+  pluginId: string,
+  payload: PutPluginSecretRequest
+): Promise<PluginSecretMetadata> {
+  return api.post<PluginSecretMetadata>(
+    `/api/plugins/${encodeURIComponent(pluginId)}/secrets`,
+    payload
+  );
+}
+
+export async function deletePluginSecret(
+  pluginId: string,
+  name: string
+): Promise<{ status: string; name: string }> {
+  return api.delete<{ status: string; name: string }>(
+    `/api/plugins/${encodeURIComponent(pluginId)}/secrets/${encodeURIComponent(name)}`
+  );
+}
+
 // User Dashboard Persistence
 export async function getDashboardLayout(): Promise<{ user_id: number; layout_json?: string }> {
   return api.get<{ user_id: number; layout_json?: string }>("/api/users/me/dashboard");
@@ -1360,6 +1394,33 @@ export async function deleteHostCronjob(
   return api.delete<{ message: string; target: string }>(
     `/api/hosts/${serverId}/cronjobs`,
     { body: JSON.stringify(payload), headers }
+  );
+}
+
+// Host Processes (System Monitor)
+export async function getHostProcesses(serverId: number): Promise<HostProcessesResponse> {
+  return api.get<HostProcessesResponse>(`/api/hosts/${serverId}/processes`);
+}
+
+export async function getHostProcessDetails(
+  serverId: number,
+  pid: number
+): Promise<HostProcessDetailsResponse> {
+  return api.get<HostProcessDetailsResponse>(`/api/hosts/${serverId}/processes/${pid}/details`);
+}
+
+export async function signalHostProcess(
+  serverId: number,
+  pid: number,
+  signal: ProcessSignal,
+  sudoPassword?: string
+): Promise<{ message: string; pid: number; signal: string }> {
+  const headers: Record<string, string> = {};
+  if (sudoPassword) headers["X-Sudo-Password"] = sudoPassword;
+  return api.post<{ message: string; pid: number; signal: string }>(
+    `/api/hosts/${serverId}/processes/${pid}/signal`,
+    { signal, sudo_password: sudoPassword || undefined },
+    { headers }
   );
 }
 

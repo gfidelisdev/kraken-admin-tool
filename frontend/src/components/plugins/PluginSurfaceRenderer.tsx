@@ -236,6 +236,21 @@ self.kraken = {
     }
   },
 
+  secrets: {
+    set: function(name, value, options) {
+      return self.kraken.backend.call('secrets.set', Object.assign({ name: name, value: value }, options || {}));
+    },
+    list: function() {
+      return self.kraken.backend.call('secrets.list', {});
+    },
+    has: function(name) {
+      return self.kraken.backend.call('secrets.has', { name: name });
+    },
+    delete: function(name) {
+      return self.kraken.backend.call('secrets.delete', { name: name });
+    }
+  },
+
   on: function(actionId, handler) {
     _eventHandlers.set(actionId, handler);
   }

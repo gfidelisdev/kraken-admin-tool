@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/kraken/admin-tool/backend/internal/auth"
+	krakencrypto "github.com/kraken/admin-tool/backend/internal/crypto"
 	"github.com/kraken/admin-tool/backend/internal/models"
 )
 
@@ -190,6 +191,104 @@ writeVal:
 			return uint32(len(respData))
 		}).
 		Export("kraken_auth_get_token").
+		NewFunctionBuilder().
+		WithFunc(func(ctx context.Context, mod api.Module, namePtr, nameLen, outPtr, maxOutLen uint32) uint32 {
+			bridge := getBridgeFromContext(ctx)
+			if bridge == nil || !bridge.Permissions["storage:secrets"] || bridge.DB == nil {
+				return 0
+			}
+			nameBytes, ok := mod.Memory().Read(namePtr, nameLen)
+			if !ok {
+				return 0
+			}
+			cleanName, err := validatePluginSecretName(string(nameBytes))
+			if err != nil {
+				return 0
+			}
+			var sec models.PluginSecret
+			if err := bridge.DB.Where("plugin_id = ? AND name = ? AND user_id = ?", bridge.PluginID, cleanName, bridge.UserID).First(&sec).Error; err != nil {
+				return 0
+			}
+			plaintext, err := krakencrypto.Decrypt(sec.EncryptedValue)
+			if err != nil {
+				return 0
+			}
+			valBytes := []byte(plaintext)
+			if uint32(len(valBytes)) > maxOutLen {
+				valBytes = valBytes[:maxOutLen]
+			}
+			if !mod.Memory().Write(outPtr, valBytes) {
+				return 0
+			}
+			return uint32(len(valBytes))
+		}).
+		Export("kraken_secret_get").
+		NewFunctionBuilder().
+		WithFunc(func(ctx context.Context, mod api.Module, namePtr, nameLen, valPtr, valLen uint32) uint32 {
+			bridge := getBridgeFromContext(ctx)
+			if bridge == nil || !bridge.Permissions["storage:secrets"] || bridge.DB == nil {
+				return 1 // permission denied
+			}
+			nBytes, ok1 := mod.Memory().Read(namePtr, nameLen)
+			vBytes, ok2 := mod.Memory().Read(valPtr, valLen)
+			if !ok1 || !ok2 {
+				return 2 // memory read error
+			}
+			cleanName, err := validatePluginSecretName(string(nBytes))
+			if err != nil || len(vBytes) == 0 {
+				return 3 // invalid input
+			}
+			encVal, err := krakencrypto.Encrypt(string(vBytes))
+			if err != nil {
+				return 4 // encryption error
+			}
+			now := time.Now().UTC()
+			var sec models.PluginSecret
+			err = bridge.DB.Where("plugin_id = ? AND name = ? AND user_id = ?", bridge.PluginID, cleanName, bridge.UserID).First(&sec).Error
+			if err != nil {
+				sec = models.PluginSecret{
+					PluginID:       bridge.PluginID,
+					Name:           cleanName,
+					EncryptedValue: encVal,
+					ContentType:    "password",
+					UserID:         bridge.UserID,
+					CreatedAt:      now,
+					UpdatedAt:      now,
+				}
+				if bridge.DB.Create(&sec).Error != nil {
+					return 5
+				}
+			} else {
+				if bridge.DB.Model(&sec).Updates(map[string]interface{}{
+					"encrypted_value": encVal,
+					"updated_at":      now,
+				}).Error != nil {
+					return 5
+				}
+			}
+			return 0
+		}).
+		Export("kraken_secret_set").
+		NewFunctionBuilder().
+		WithFunc(func(ctx context.Context, mod api.Module, namePtr, nameLen uint32) uint32 {
+			bridge := getBridgeFromContext(ctx)
+			if bridge == nil || !bridge.Permissions["storage:secrets"] || bridge.DB == nil {
+				return 1
+			}
+			nBytes, ok := mod.Memory().Read(namePtr, nameLen)
+			if !ok {
+				return 2
+			}
+			cleanName, err := validatePluginSecretName(string(nBytes))
+			if err != nil {
+				return 3
+			}
+			if bridge.DB.Where("plugin_id = ? AND name = ? AND user_id = ?", bridge.PluginID, cleanName, bridge.UserID).Delete(&models.PluginSecret{}).Error != nil {
+				return 5
+			}
+			return 0
+		}).
+		Export("kraken_secret_delete").
 		Instantiate(ctx)
 
 	return &WasmRuntimeManager{

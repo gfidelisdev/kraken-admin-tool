@@ -34,8 +34,10 @@ import {
   Minimize2,
   FolderSearch,
   Share2,
+  Activity,
 } from "lucide-react";
 import { SourceDirsModal } from "@/components/modals/SourceDirsModal";
+import { HostProcessesModal } from "@/components/modals/HostProcessesModal";
 import { useServer } from "@/context/ServerContext";
 import { useAuth } from "@/context/AuthContext";
 import { ShareServerModal } from "@/components/modals/ShareServerModal";
@@ -148,6 +150,7 @@ export default function ServersPage() {
   const isAdmin = user?.role === "admin";
   const canManageServers = isAdmin || user?.role === "operator";
   const [shareTarget, setShareTarget] = useState<DockerServer | null>(null);
+  const [processesTarget, setProcessesTarget] = useState<DockerServer | null>(null);
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<string>("name");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
@@ -1653,6 +1656,17 @@ export default function ServersPage() {
                         >
                           <FolderSearch className="h-3.5 w-3.5 mr-1 text-indigo-400" />
                           Fontes
+                        </Button>
+
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="text-xs h-7 px-2 border-slate-700 hover:border-slate-600 text-emerald-300 bg-slate-900/40"
+                          onClick={() => setProcessesTarget(server)}
+                          title="Abrir monitor de processos em execução neste host (CPU, RAM, logs e kill)"
+                        >
+                          <Activity className="h-3.5 w-3.5 mr-1 text-emerald-400" />
+                          Processos
                         </Button>
 
                         {!isSelected ? (
@@ -3294,6 +3308,13 @@ export default function ServersPage() {
           onScanCompleted={refreshServers}
         />
       )}
+
+      {/* Host Processes System Monitor Modal */}
+      <HostProcessesModal
+        isOpen={!!processesTarget}
+        onClose={() => setProcessesTarget(null)}
+        server={processesTarget}
+      />
     </div>
   );
 }

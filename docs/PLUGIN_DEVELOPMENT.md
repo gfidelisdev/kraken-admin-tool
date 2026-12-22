@@ -128,7 +128,8 @@ O arquivo `plugin.json` na raiz define a identidade, pontos de extensão e permi
 | `hosts:exec` | Executa comandos no host |
 | `k8s:read` | Consulta Pods e Deployments de clusters Kubernetes |
 | `k8s:write` | Reinicia ou escala workloads Kubernetes |
-| `storage:kv` | Armazena chaves e valores isolados no banco de dados do Kraken |
+| `storage:kv` | Armazena chaves e valores isolados no banco de dados do Kraken (texto puro — use apenas para configurações não sensíveis) |
+| `storage:secrets` | Armazena e resolve JIT segredos criptografados (AES-256-GCM) isolados por plugin e usuário (`kraken.secrets.*` e `"$secret:<nome>"`) |
 | `http:outbound` | Permite chamadas HTTP externas para os domínios em `allowed_hosts` |
 | `credentials:resolve` | Resolve segredos e credenciais de logon para servidores (Key Vault) |
 | `credentials:manage` | Cria, lista e vincula segredos em cofres externos (Key Vault) |
@@ -152,9 +153,17 @@ kraken.on(actionId, (payload, eventType) => { ... });
 // Invocar ações no backend (WASM ou Container)
 const result = await kraken.backend.call(actionName, payloadObject);
 
-// Gravar e recuperar dados no KV Store isolado
+// Gravar e recuperar dados no KV Store isolado (texto puro)
 await kraken.kv.set("chave", "valor");
 const valor = await kraken.kv.get("chave");
+
+// Gravar e gerenciar segredos criptografados (requer permissão "storage:secrets")
+// O texto puro nunca é retornado ao frontend; use "$secret:<nome>" em chamadas ao backend
+await kraken.secrets.set("db_password", "senha-secreta", { content_type: "password" });
+const { secrets } = await kraken.secrets.list(); // apenas metadados
+const { exists } = await kraken.secrets.has("db_password");
+const res = await kraken.backend.call("db.query", { host: "db.internal", password: "$secret:db_password" });
+await kraken.secrets.delete("db_password");
 
 // Registrar mensagens no console e log de auditoria
 kraken.log("Mensagem de log");

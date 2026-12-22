@@ -29,6 +29,7 @@ var AllowedPermissions = map[string]string{
 	"k8s:read":            "Consultar Pods e Deployments de clusters Kubernetes",
 	"k8s:write":           "Reiniciar ou escalar cargas de trabalho Kubernetes",
 	"storage:kv":          "Armazenamento de dados chave-valor isolado para o plugin",
+	"storage:secrets":     "Armazenar e resolver segredos criptografados (AES-256-GCM) isolados para o plugin",
 	"http:outbound":       "Realizar chamadas HTTP externas para hosts autorizados",
 	"credentials:resolve": "Resolver credenciais e segredos de logon para servidores (Key Vault)",
 	"credentials:manage":  "Criar, listar e vincular segredos em cofres de chaves externos (Key Vault)",

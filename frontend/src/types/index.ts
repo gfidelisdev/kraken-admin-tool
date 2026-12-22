@@ -854,6 +854,26 @@ export interface TestVaultConnectionResponse {
   user?: string;
 }
 
+// Native Encrypted Plugin Secrets (AES-256-GCM, scoped per plugin & user)
+export interface PluginSecretMetadata {
+  name: string;
+  content_type?: string;
+  description?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PutPluginSecretRequest {
+  name: string;
+  value: string;
+  content_type?: string;
+  description?: string;
+}
+
+export interface ListPluginSecretsResponse {
+  secrets: PluginSecretMetadata[];
+}
+
 export interface ResolvedCredentials {
   ssh_user?: string;
   ssh_auth_method?: "key" | "password";
@@ -945,3 +965,69 @@ export interface HostCronjobsResponse {
   warnings?: string[];
   collected_at: string;
 }
+
+export interface HostProcess {
+  pid: number;
+  ppid: number;
+  user: string;
+  state: string;
+  state_raw: string;
+  cpu_percent: number;
+  mem_percent: number;
+  rss_kb: number;
+  vsz_kb: number;
+  elapsed: string;
+  name: string;
+  command: string;
+}
+
+export interface HostSystemSummary {
+  cpu_cores: number;
+  load_avg_1: number;
+  load_avg_5: number;
+  load_avg_15: number;
+  mem_total_kb: number;
+  mem_used_kb: number;
+  mem_available_kb: number;
+  mem_percent: number;
+  swap_total_kb: number;
+  swap_used_kb: number;
+  uptime_seconds: number;
+  total_processes: number;
+  running_processes: number;
+  sleeping_processes: number;
+  zombie_processes: number;
+}
+
+export interface HostProcessesResponse {
+  server_id: number;
+  server_name: string;
+  summary: HostSystemSummary;
+  processes: HostProcess[];
+  warnings?: string[];
+  collected_at: string;
+}
+
+export interface HostProcessDetailsResponse {
+  server_id: number;
+  server_name: string;
+  pid: number;
+  exe?: string;
+  cwd?: string;
+  cmdline?: string;
+  systemd_unit?: string;
+  threads: number;
+  open_fds_count: number;
+  stdout_target?: string;
+  stderr_target?: string;
+  status_raw?: string;
+  io_raw?: string;
+  sockets?: string[];
+  open_files?: string[];
+  journal_logs?: string;
+  stdout_tail?: string;
+  stderr_tail?: string;
+  collected_at: string;
+}
+
+export type ProcessSignal = "SIGTERM" | "SIGKILL" | "SIGHUP" | "SIGINT" | "SIGSTOP" | "SIGCONT";

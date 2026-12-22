@@ -25,6 +25,7 @@ func setupTestRouter(t *testing.T, db *gorm.DB, jwtSecret string) (*chi.Mux, *Ha
 		protected.Get("/api/hosts/packages/upgrade/active", handler.ListActiveUpgradeJobsHandler)
 		protected.Get("/api/hosts/{id}/packages/upgrade/active", handler.GetActiveUpgradeJobHandler)
 		protected.Get("/api/hosts/{id}/cronjobs", handler.ListCronjobsHandler)
+		protected.Get("/api/hosts/{id}/processes", handler.ListProcessesHandler)
 
 		// Package operations: admin and operator
 		protected.Group(func(opRouter chi.Router) {
@@ -37,6 +38,8 @@ func setupTestRouter(t *testing.T, db *gorm.DB, jwtSecret string) (*chi.Mux, *Ha
 			opRouter.Post("/api/hosts/{id}/cronjobs", handler.CreateCronjobHandler)
 			opRouter.Put("/api/hosts/{id}/cronjobs", handler.UpdateCronjobHandler)
 			opRouter.Delete("/api/hosts/{id}/cronjobs", handler.DeleteCronjobHandler)
+			opRouter.Get("/api/hosts/{id}/processes/{pid}/details", handler.GetProcessDetailsHandler)
+			opRouter.Post("/api/hosts/{id}/processes/{pid}/signal", handler.SignalProcessHandler)
 		})
 
 		// Sudo policy & password clearing: admin only
@@ -217,6 +220,45 @@ func TestAuthorizationBypass_PrivilegeEscalationDefense(t *testing.T) {
 
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("Expected 400 Bad Request for operator editing systemd_timer, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("viewer cannot inspect process details or signal processes (403)", func(t *testing.T) {
+		reqDetails := httptest.NewRequest("GET", "/api/hosts/1/processes/100/details", nil)
+		reqDetails.Header.Set("Authorization", "Bearer "+viewerToken)
+		recDetails := httptest.NewRecorder()
+		r.ServeHTTP(recDetails, reqDetails)
+		if recDetails.Code != http.StatusForbidden {
+			t.Errorf("SECURITY RISK: Expected 403 Forbidden for viewer process details, got %d", recDetails.Code)
+		}
+
+		reqSig := httptest.NewRequest("POST", "/api/hosts/1/processes/100/signal", bytes.NewBufferString(`{"signal":"SIGTERM"}`))
+		reqSig.Header.Set("Authorization", "Bearer "+viewerToken)
+		reqSig.Header.Set("Content-Type", "application/json")
+		recSig := httptest.NewRecorder()
+		r.ServeHTTP(recSig, reqSig)
+		if recSig.Code != http.StatusForbidden {
+			t.Errorf("SECURITY RISK: Expected 403 Forbidden for viewer signaling process, got %d", recSig.Code)
+		}
+	})
+
+	t.Run("operator cannot signal protected PID 1 or invalid signal (400)", func(t *testing.T) {
+		reqPid1 := httptest.NewRequest("POST", "/api/hosts/1/processes/1/signal", bytes.NewBufferString(`{"signal":"SIGKILL"}`))
+		reqPid1.Header.Set("Authorization", "Bearer "+operatorToken)
+		reqPid1.Header.Set("Content-Type", "application/json")
+		recPid1 := httptest.NewRecorder()
+		r.ServeHTTP(recPid1, reqPid1)
+		if recPid1.Code != http.StatusBadRequest {
+			t.Errorf("Expected 400 Bad Request for signaling PID 1, got %d", recPid1.Code)
+		}
+
+		reqBadSig := httptest.NewRequest("POST", "/api/hosts/1/processes/100/signal", bytes.NewBufferString(`{"signal":"BADSIG"}`))
+		reqBadSig.Header.Set("Authorization", "Bearer "+operatorToken)
+		reqBadSig.Header.Set("Content-Type", "application/json")
+		recBadSig := httptest.NewRecorder()
+		r.ServeHTTP(recBadSig, reqBadSig)
+		if recBadSig.Code != http.StatusBadRequest {
+			t.Errorf("Expected 400 Bad Request for invalid signal, got %d", recBadSig.Code)
 		}
 	})
 }
