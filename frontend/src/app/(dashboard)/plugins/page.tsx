@@ -13,6 +13,7 @@ import {
   installPluginDirectory,
   enablePlugin,
   disablePlugin,
+  setPluginGlobal,
   deletePlugin,
   getCatalogSources,
   addCatalogSource,
@@ -53,6 +54,7 @@ import {
   ExternalLink,
   RefreshCw,
   Search,
+  Users,
   CheckCircle2,
   AlertCircle,
   FileCode,
@@ -238,6 +240,19 @@ export default function PluginsPage() {
       await notifyContextRefresh();
     } catch (err: any) {
       alert(err?.message || "Falha ao alterar status do plugin");
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handleToggleGlobalPlugin = async (p: InstalledPlugin) => {
+    setActionLoadingId(p.plugin_id);
+    try {
+      await setPluginGlobal(p.plugin_id, !p.enabled_for_all);
+      await fetchInstalledPlugins();
+      await notifyContextRefresh();
+    } catch (err: any) {
+      alert(err?.message || "Falha ao alterar ativação global do plugin");
     } finally {
       setActionLoadingId(null);
     }
@@ -773,22 +788,33 @@ export default function PluginsPage() {
                           </div>
                         </div>
 
-                        <Badge
-                          variant={
-                            p.status === "enabled"
-                              ? "running"
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <Badge
+                            variant={
+                              p.status === "enabled"
+                                ? "running"
+                                : p.status === "error"
+                                ? "error"
+                                : "stopped"
+                            }
+                            className="text-[10px]"
+                          >
+                            {p.status === "enabled"
+                              ? "Ativo"
                               : p.status === "error"
-                              ? "error"
-                              : "stopped"
-                          }
-                          className="text-[10px]"
-                        >
-                          {p.status === "enabled"
-                            ? "Ativo"
-                            : p.status === "error"
-                            ? "Erro"
-                            : "Desativado"}
-                        </Badge>
+                              ? "Erro"
+                              : "Desativado"}
+                          </Badge>
+                          {p.enabled_for_all && (
+                            <span
+                              title="Plugin ativado para todos os usuários por um administrador"
+                              className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30"
+                            >
+                              <Users className="h-2.5 w-2.5" />
+                              Todos os usuários
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       <p className="text-xs text-slate-400 line-clamp-2 mt-2 mb-3">
@@ -843,30 +869,57 @@ export default function PluginsPage() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant={p.status === "enabled" ? "outline" : "default"}
-                          onClick={() => handleTogglePlugin(p)}
-                          disabled={actionLoadingId === p.plugin_id}
-                          className="text-xs h-7 px-2 shrink-0"
-                        >
-                          {actionLoadingId === p.plugin_id ? (
-                            <RefreshCw className="h-3 w-3 animate-spin" />
-                          ) : p.status === "enabled" ? (
-                            <>
-                              <Square className="h-3 w-3 mr-1" />
-                              Desativar
-                            </>
-                          ) : (
-                            <>
-                              <Play className="h-3 w-3 mr-1" />
-                              Ativar
-                            </>
-                          )}
-                        </Button>
+                        {!p.enabled_for_all && (
+                          <Button
+                            size="sm"
+                            variant={p.status === "enabled" ? "outline" : "default"}
+                            onClick={() => handleTogglePlugin(p)}
+                            disabled={actionLoadingId === p.plugin_id}
+                            className="text-xs h-7 px-2 shrink-0"
+                          >
+                            {actionLoadingId === p.plugin_id ? (
+                              <RefreshCw className="h-3 w-3 animate-spin" />
+                            ) : p.status === "enabled" ? (
+                              <>
+                                <Square className="h-3 w-3 mr-1" />
+                                Desativar
+                              </>
+                            ) : (
+                              <>
+                                <Play className="h-3 w-3 mr-1" />
+                                Ativar
+                              </>
+                            )}
+                          </Button>
+                        )}
 
                         {isAdmin && (
                           <>
+                            <Button
+                              size="sm"
+                              variant={p.enabled_for_all ? "default" : "outline"}
+                              onClick={() => handleToggleGlobalPlugin(p)}
+                              disabled={actionLoadingId === p.plugin_id}
+                              className={
+                                p.enabled_for_all
+                                  ? "text-xs h-7 px-2 bg-sky-600 hover:bg-sky-500 text-white shrink-0"
+                                  : "text-xs h-7 px-2 text-sky-300 hover:text-sky-200 hover:bg-sky-500/10 border-slate-800 shrink-0"
+                              }
+                              title={
+                                p.enabled_for_all
+                                  ? "Desativar ativação global (volta ao controle individual por usuário)"
+                                  : "Tornar este plugin ativado automaticamente para todos os usuários"
+                              }
+                            >
+                              {actionLoadingId === p.plugin_id ? (
+                                <RefreshCw className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <>
+                                  <Users className="h-3 w-3 mr-1" />
+                                  {p.enabled_for_all ? "Desativar p/ todos" : "Ativar p/ todos"}
+                                </>
+                              )}
+                            </Button>
                             <Button
                               size="sm"
                               variant="outline"

@@ -288,6 +288,38 @@ func (h *Handler) DisablePluginHandler(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, map[string]string{"message": "Plugin disabled successfully"})
 }
 
+// SetPluginGlobalHandler toggles whether a plugin is enabled for all users (admin only).
+func (h *Handler) SetPluginGlobalHandler(w http.ResponseWriter, r *http.Request) {
+	pluginID := chi.URLParam(r, "id")
+	claims := auth.GetUserFromContext(r.Context())
+	if claims == nil || claims.Role != "admin" {
+		respondJSON(w, http.StatusForbidden, map[string]string{"error": "Administrator privileges required"})
+		return
+	}
+
+	var req struct {
+		EnabledForAll bool `json:"enabled_for_all"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON payload"})
+		return
+	}
+
+	if err := h.mgr.SetPluginEnabledForAll(r.Context(), pluginID, req.EnabledForAll, claims.Username, claims.UserID); err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	msg := "Plugin global activation disabled"
+	if req.EnabledForAll {
+		msg = "Plugin enabled for all users successfully"
+	}
+	respondJSON(w, http.StatusOK, map[string]interface{}{
+		"message":         msg,
+		"enabled_for_all": req.EnabledForAll,
+	})
+}
+
 // DeletePluginHandler uninstalls a plugin
 func (h *Handler) DeletePluginHandler(w http.ResponseWriter, r *http.Request) {
 	pluginID := chi.URLParam(r, "id")

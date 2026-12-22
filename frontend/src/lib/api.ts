@@ -1098,6 +1098,16 @@ export async function disablePlugin(pluginId: string): Promise<{ message: string
   return api.post<{ message: string }>(`/api/plugins/${encodeURIComponent(pluginId)}/disable`);
 }
 
+export async function setPluginGlobal(
+  pluginId: string,
+  enabledForAll: boolean
+): Promise<{ message: string; enabled_for_all: boolean }> {
+  return api.put<{ message: string; enabled_for_all: boolean }>(
+    `/api/plugins/${encodeURIComponent(pluginId)}/global`,
+    { enabled_for_all: enabledForAll }
+  );
+}
+
 export async function rebuildPlugin(pluginId: string): Promise<{ message: string; result: any }> {
   return api.post<{ message: string; result: any }>(`/api/plugins/${encodeURIComponent(pluginId)}/rebuild`);
 }

@@ -1673,7 +1673,7 @@ export default function ServersPage() {
                           <Button
                             variant="outline"
                             size="sm"
-                            className="text-xs h-7 px-2"
+                            className="text-xs h-7 px-2 w-[96px] justify-center shrink-0"
                             onClick={() => setActiveServer(server)}
                           >
                             Conectar
@@ -1682,25 +1682,31 @@ export default function ServersPage() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="text-xs h-7 px-2 text-sky-400 cursor-default"
+                            className="text-xs h-7 px-2 w-[96px] justify-center shrink-0 text-sky-400 cursor-default"
                             disabled
                           >
-                            <Check className="h-3.5 w-3.5 mr-1" />
+                            <Check className="h-3.5 w-3.5 mr-1 shrink-0" />
                             Conectado
                           </Button>
                         )}
 
-                        {isAdmin && !server.is_default && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-xs h-7 px-2 text-slate-400 hover:text-white"
-                            onClick={() => handleSetDefault(server.id)}
-                            disabled={actionLoadingId === server.id}
-                            title="Tornar servidor padrão do sistema"
-                          >
-                            Padrão
-                          </Button>
+                        {isAdmin && (
+                          <div className="w-[60px] flex justify-center shrink-0">
+                            {!server.is_default ? (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="text-xs h-7 px-2 w-full justify-center text-slate-400 hover:text-white"
+                                onClick={() => handleSetDefault(server.id)}
+                                disabled={actionLoadingId === server.id}
+                                title="Tornar servidor padrão do sistema"
+                              >
+                                Padrão
+                              </Button>
+                            ) : (
+                              <span className="sr-only">Servidor padrão</span>
+                            )}
+                          </div>
                         )}
 
                         {isAdmin && (

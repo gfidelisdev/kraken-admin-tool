@@ -496,6 +496,7 @@ func main() {
 				adminRouter.Post("/install-url", pluginsHandler.InstallURLHandler)
 				adminRouter.Post("/install-directory", pluginsHandler.InstallDirectoryHandler)
 				adminRouter.Post("/{id}/rebuild", pluginsHandler.RebuildPluginHandler)
+				adminRouter.Put("/{id}/global", pluginsHandler.SetPluginGlobalHandler)
 				adminRouter.Delete("/{id}", pluginsHandler.DeletePluginHandler)
 
 				adminRouter.Get("/catalogs", pluginsHandler.ListCatalogSourcesHandler)

@@ -208,3 +208,85 @@ func TestPluginManager_PerUserIsolation(t *testing.T) {
 		t.Fatalf("expected userA KV to be wiped after auth.logout, got %v", valAAfterLogout)
 	}
 }
+
+func TestPluginManager_GlobalEnableForAllUsers(t *testing.T) {
+	db := setupIsolationTestDB(t)
+	tmpDir := t.TempDir()
+
+	manifest := models.PluginManifest{
+		ID:          "com.test.global",
+		Name:        "Global Test Plugin",
+		Version:     "1.0.0",
+		Runtime:     models.PluginRuntimeConfig{Type: "none"},
+		Permissions: []string{"storage:kv"},
+		UIExtensions: models.PluginUIExtensions{
+			Sidebar: []models.PluginSidebarExtension{
+				{ID: "main", Title: "Global View"},
+			},
+		},
+	}
+	manifestBytes, _ := json.Marshal(manifest)
+	permsBytes, _ := json.Marshal(manifest.Permissions)
+
+	installed := models.InstalledPlugin{
+		PluginID:           manifest.ID,
+		Name:               manifest.Name,
+		Version:            manifest.Version,
+		RuntimeType:        "none",
+		Status:             "disabled",
+		EnabledForAll:      false,
+		ManifestJSON:       string(manifestBytes),
+		GrantedPermissions: string(permsBytes),
+		InstallPath:        tmpDir,
+	}
+	if err := db.Create(&installed).Error; err != nil {
+		t.Fatalf("failed to create plugin: %v", err)
+	}
+
+	mgr, err := plugins.NewManager(context.Background(), db, nil, tmpDir)
+	if err != nil {
+		t.Fatalf("failed to create manager: %v", err)
+	}
+
+	adminID := uint(1)
+	viewerID := uint(42)
+
+	// Before global enable, viewer sees disabled and no UI extensions
+	listBefore, err := mgr.ListPluginsForUser(viewerID)
+	if err != nil || len(listBefore) != 1 || listBefore[0].Status != "disabled" || listBefore[0].EnabledForAll {
+		t.Fatalf("expected disabled/non-global before toggle, got %+v (err=%v)", listBefore, err)
+	}
+	extBefore, err := mgr.GetActiveUIExtensions(viewerID)
+	if err != nil || len(extBefore.Sidebar) != 0 {
+		t.Fatalf("expected no sidebar extensions before global enable, got %+v", extBefore)
+	}
+
+	// Admin enables plugin for all users
+	if err := mgr.SetPluginEnabledForAll(context.Background(), manifest.ID, true, "admin", adminID); err != nil {
+		t.Fatalf("SetPluginEnabledForAll(true) failed: %v", err)
+	}
+
+	// Viewer now sees enabled + enabled_for_all=true + sidebar UI extension
+	listAfter, err := mgr.ListPluginsForUser(viewerID)
+	if err != nil || len(listAfter) != 1 || listAfter[0].Status != "enabled" || !listAfter[0].EnabledForAll {
+		t.Fatalf("expected enabled + enabled_for_all=true for viewer, got %+v (err=%v)", listAfter, err)
+	}
+	extAfter, err := mgr.GetActiveUIExtensions(viewerID)
+	if err != nil || len(extAfter.Sidebar) != 1 {
+		t.Fatalf("expected 1 sidebar extension for viewer after global enable, got %+v (err=%v)", extAfter, err)
+	}
+
+	// Viewer cannot individually disable a globally enabled plugin
+	if err := mgr.DisablePlugin(context.Background(), manifest.ID, "viewer", viewerID); err == nil {
+		t.Fatalf("expected DisablePlugin to fail while plugin is enabled_for_all")
+	}
+
+	// Admin disables global activation -> viewer returns to disabled
+	if err := mgr.SetPluginEnabledForAll(context.Background(), manifest.ID, false, "admin", adminID); err != nil {
+		t.Fatalf("SetPluginEnabledForAll(false) failed: %v", err)
+	}
+	listFinal, err := mgr.ListPluginsForUser(viewerID)
+	if err != nil || len(listFinal) != 1 || listFinal[0].Status != "disabled" || listFinal[0].EnabledForAll {
+		t.Fatalf("expected viewer back to disabled after global disable, got %+v (err=%v)", listFinal, err)
+	}
+}

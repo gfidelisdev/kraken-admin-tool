@@ -794,6 +794,7 @@ type InstalledPlugin struct {
 	License            string    `gorm:"size:64" json:"license"`
 	RuntimeType        string    `gorm:"size:32;default:'none';not null" json:"runtime_type"` // "none" | "wasm" | "container"
 	Status             string    `gorm:"size:32;default:'installed';not null" json:"status"`   // "installed" | "enabled" | "disabled" | "error"
+	EnabledForAll      bool      `gorm:"default:false" json:"enabled_for_all"`
 	LastError          string    `gorm:"type:text" json:"last_error,omitempty"`
 	ManifestJSON       string    `gorm:"type:text;not null" json:"manifest_json"`
 	GrantedPermissions string    `gorm:"type:text" json:"granted_permissions"` // JSON array

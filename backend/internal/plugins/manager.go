@@ -172,7 +172,7 @@ func (m *Manager) initActivePlugins(ctx context.Context) {
 	}
 
 	var plugins []models.InstalledPlugin
-	if err := m.db.Where("status = ?", "enabled").Find(&plugins).Error; err != nil {
+	if err := m.db.Where("status = ? OR enabled_for_all = ?", "enabled", true).Find(&plugins).Error; err != nil {
 		return
 	}
 
@@ -671,6 +671,10 @@ func (m *Manager) EnablePlugin(ctx context.Context, pluginID string, username st
 		return errors.New("plugin not found")
 	}
 
+	if p.EnabledForAll {
+		return errors.New("this plugin is enabled for all users by an administrator")
+	}
+
 	var manifest models.PluginManifest
 	if err := json.Unmarshal([]byte(p.ManifestJSON), &manifest); err != nil {
 		return fmt.Errorf("invalid plugin manifest: %w", err)
@@ -739,6 +743,10 @@ func (m *Manager) DisablePlugin(ctx context.Context, pluginID string, username s
 		return errors.New("plugin not found")
 	}
 
+	if p.EnabledForAll {
+		return errors.New("this plugin is enabled for all users by an administrator")
+	}
+
 	if userID > 0 {
 		var userState models.UserPluginState
 		if err := m.db.Where("user_id = ? AND plugin_id = ?", userID, pluginID).First(&userState).Error; err != nil {
@@ -780,6 +788,76 @@ func (m *Manager) DisablePlugin(ctx context.Context, pluginID string, username s
 	return nil
 }
 
+// SetPluginEnabledForAll toggles whether an installed plugin is globally enabled for all users (admin only).
+func (m *Manager) SetPluginEnabledForAll(ctx context.Context, pluginID string, enabledForAll bool, username string, userID uint) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	var p models.InstalledPlugin
+	if err := m.db.Where("plugin_id = ?", pluginID).First(&p).Error; err != nil {
+		return errors.New("plugin not found")
+	}
+
+	if enabledForAll {
+		var manifest models.PluginManifest
+		if err := json.Unmarshal([]byte(p.ManifestJSON), &manifest); err != nil {
+			return fmt.Errorf("invalid plugin manifest: %w", err)
+		}
+
+		if manifest.Runtime.Type == "container" && (p.ContainerID == "" || m.container.ShouldUseKubernetes(ctx)) {
+			startCtx, startCancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			defer startCancel()
+			cID, cErr := m.container.StartContainer(startCtx, &p, &manifest)
+			if cErr != nil {
+				m.db.Model(&p).Updates(map[string]interface{}{
+					"status":     "error",
+					"last_error": cErr.Error(),
+				})
+				return fmt.Errorf("failed to start container for plugin: %w", cErr)
+			}
+			p.ContainerID = cID
+		}
+
+		if err := m.db.Model(&p).Updates(map[string]interface{}{
+			"enabled_for_all": true,
+			"status":          "enabled",
+			"last_error":      "",
+			"container_id":    p.ContainerID,
+			"updated_at":      time.Now(),
+		}).Error; err != nil {
+			return err
+		}
+
+		audit.Log(m.db, userID, username, "PLUGIN_GLOBAL_ENABLE", "plugin", pluginID,
+			fmt.Sprintf("Enabled plugin '%s' for all users", p.Name), "SUCCESS")
+		return nil
+	}
+
+	// Disabling global activation: keep running only if at least one user has it individually enabled.
+	var activeCount int64
+	m.db.Model(&models.UserPluginState{}).Where("plugin_id = ? AND status = ?", pluginID, "enabled").Count(&activeCount)
+
+	updates := map[string]interface{}{
+		"enabled_for_all": false,
+		"updated_at":      time.Now(),
+	}
+	if activeCount == 0 {
+		if p.RuntimeType == "container" {
+			_ = m.container.StopContainer(ctx, &p)
+			updates["container_id"] = ""
+		}
+		updates["status"] = "disabled"
+	}
+
+	if err := m.db.Model(&p).Updates(updates).Error; err != nil {
+		return err
+	}
+
+	audit.Log(m.db, userID, username, "PLUGIN_GLOBAL_DISABLE", "plugin", pluginID,
+		fmt.Sprintf("Disabled global activation for plugin '%s'", p.Name), "SUCCESS")
+	return nil
+}
+
 // DeletePlugin removes a plugin, its files and sidecar containers
 func (m *Manager) DeletePlugin(ctx context.Context, pluginID string, username string, userID uint) error {
 	m.mu.Lock()
@@ -788,6 +866,10 @@ func (m *Manager) DeletePlugin(ctx context.Context, pluginID string, username st
 	var p models.InstalledPlugin
 	if err := m.db.Where("plugin_id = ?", pluginID).First(&p).Error; err != nil {
 		return errors.New("plugin not found")
+	}
+
+	if p.EnabledForAll {
+		return errors.New("this plugin is enabled for all users by an administrator")
 	}
 
 	if p.RuntimeType == "container" {
@@ -856,17 +938,19 @@ func (m *Manager) CallPlugin(
 		return nil, errors.New("plugin not found")
 	}
 
-	if userID > 0 {
-		var userState models.UserPluginState
-		if err := m.db.Where("user_id = ? AND plugin_id = ?", userID, pluginID).First(&userState).Error; err == nil {
-			if userState.Status != "enabled" {
-				return nil, fmt.Errorf("plugin '%s' is not enabled for this user", pluginID)
+	if !p.EnabledForAll {
+		if userID > 0 {
+			var userState models.UserPluginState
+			if err := m.db.Where("user_id = ? AND plugin_id = ?", userID, pluginID).First(&userState).Error; err == nil {
+				if userState.Status != "enabled" {
+					return nil, fmt.Errorf("plugin '%s' is not enabled for this user", pluginID)
+				}
+			} else if p.Status != "enabled" {
+				return nil, fmt.Errorf("plugin '%s' is not enabled (current status: %s)", pluginID, p.Status)
 			}
 		} else if p.Status != "enabled" {
 			return nil, fmt.Errorf("plugin '%s' is not enabled (current status: %s)", pluginID, p.Status)
 		}
-	} else if p.Status != "enabled" {
-		return nil, fmt.Errorf("plugin '%s' is not enabled (current status: %s)", pluginID, p.Status)
 	}
 
 	var manifest models.PluginManifest
@@ -1181,6 +1265,12 @@ func (m *Manager) ListPluginsForUser(userID uint) ([]models.InstalledPlugin, err
 
 	for i := range list {
 		list[i].IconURL, _ = ResolvePluginDirIcon(list[i].InstallPath)
+		if list[i].EnabledForAll {
+			if list[i].Status != "error" {
+				list[i].Status = "enabled"
+			}
+			continue
+		}
 		if userID > 0 {
 			if us, ok := stateMap[list[i].PluginID]; ok {
 				list[i].Status = us.Status
@@ -1209,18 +1299,24 @@ func (m *Manager) GetActiveUIExtensions(userIDs ...uint) (models.PluginUIExtensi
 		if err := m.db.Where("user_id = ? AND status = ?", userID, "enabled").Find(&activeStates).Error; err != nil {
 			return models.PluginUIExtensions{}, err
 		}
-		if len(activeStates) == 0 {
-			return models.PluginUIExtensions{}, nil
-		}
 		var activeIDs []string
 		for _, s := range activeStates {
 			activeIDs = append(activeIDs, s.PluginID)
 		}
-		if err := m.db.Where("plugin_id IN ?", activeIDs).Find(&plugins).Error; err != nil {
-			return models.PluginUIExtensions{}, err
+		if len(activeIDs) > 0 {
+			if err := m.db.Where("enabled_for_all = ? OR plugin_id IN ?", true, activeIDs).Find(&plugins).Error; err != nil {
+				return models.PluginUIExtensions{}, err
+			}
+		} else {
+			if err := m.db.Where("enabled_for_all = ?", true).Find(&plugins).Error; err != nil {
+				return models.PluginUIExtensions{}, err
+			}
+		}
+		if len(plugins) == 0 {
+			return models.PluginUIExtensions{}, nil
 		}
 	} else {
-		if err := m.db.Where("status = ?", "enabled").Find(&plugins).Error; err != nil {
+		if err := m.db.Where("status = ? OR enabled_for_all = ?", "enabled", true).Find(&plugins).Error; err != nil {
 			return models.PluginUIExtensions{}, err
 		}
 	}

@@ -44,17 +44,19 @@ func (m *Manager) loadPluginWithSecretsPermission(pluginID string, userID uint) 
 		return nil, errors.New("plugin not found")
 	}
 
-	if userID > 0 {
-		var userState models.UserPluginState
-		if err := m.db.Where("user_id = ? AND plugin_id = ?", userID, pluginID).First(&userState).Error; err == nil {
-			if userState.Status != "enabled" {
-				return nil, fmt.Errorf("plugin '%s' is not enabled for this user", pluginID)
+	if !p.EnabledForAll {
+		if userID > 0 {
+			var userState models.UserPluginState
+			if err := m.db.Where("user_id = ? AND plugin_id = ?", userID, pluginID).First(&userState).Error; err == nil {
+				if userState.Status != "enabled" {
+					return nil, fmt.Errorf("plugin '%s' is not enabled for this user", pluginID)
+				}
+			} else if p.Status != "enabled" {
+				return nil, fmt.Errorf("plugin '%s' is not enabled (current status: %s)", pluginID, p.Status)
 			}
 		} else if p.Status != "enabled" {
 			return nil, fmt.Errorf("plugin '%s' is not enabled (current status: %s)", pluginID, p.Status)
 		}
-	} else if p.Status != "enabled" {
-		return nil, fmt.Errorf("plugin '%s' is not enabled (current status: %s)", pluginID, p.Status)
 	}
 
 	var grantedPerms []string

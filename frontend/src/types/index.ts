@@ -733,6 +733,7 @@ export interface InstalledPlugin {
   license?: string;
   runtime_type: "none" | "wasm" | "container";
   status: "installed" | "enabled" | "disabled" | "error";
+  enabled_for_all?: boolean;
   last_error?: string;
   manifest_json: string;
   granted_permissions?: string;
